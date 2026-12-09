@@ -10,7 +10,7 @@ export default async function handler(req, res) {
   const tokens = verifyToken(req);
   if (!tokens) return res.status(401).json({ error: 'Not authenticated' });
 
-  const { since, label, allowlist, max = 50 } = req.query;
+  const { since, label, allowlist, pageToken, max = 50 } = req.query;
   const allow = allowlist ? allowlist.split(',').map(s => s.trim()).filter(Boolean) : [];
 
   try {
@@ -20,16 +20,23 @@ export default async function handler(req, res) {
     if (!opts.label && !allow.length) opts.label = (await resolveLabel(gmail)) || undefined;
     const q = buildNewsletterQuery(opts);
     const filterByHeaders = needsListHeaderFilter(opts);
-    // The category scan is a wide net; pull extra candidates so that after the
-    // List-header winnowing we still have up to `max` real newsletters.
-    const listMax = filterByHeaders ? Math.min(Number(max) * 4, 200) : Number(max);
 
-    const searchRes = await gmail.users.messages.list({ userId: 'me', q, maxResults: listMax });
+    // First-run category scan (no `since`, so only one page is taken): pull extra
+    // candidates so there are still up to `max` after the List-header winnowing.
+    const firstScan = filterByHeaders && !since;
+    const listMax = firstScan ? Math.min(Number(max) * 4, 200) : Number(max);
+
+    // Gmail lists newest first, one page at a time. nextPageToken goes back to the
+    // client so it can keep going until it reaches `since`; stopping at one page
+    // silently loses the older end of the range.
+    const searchRes = await gmail.users.messages.list({
+      userId: 'me', q, maxResults: listMax, pageToken: pageToken || undefined,
+    });
+    const nextPageToken = searchRes.data.nextPageToken || null;
     let candidates = searchRes.data.messages || [];
-    if (!candidates.length) return res.json([]);
 
     // Pass 1 (auto-detect only): cheap metadata fetch to keep just the messages
-    // that carry list headers and land after `since`, capped at `max`.
+    // that carry list headers and land after `since`.
     if (filterByHeaders) {
       const metas = await Promise.all(candidates.map(async ({ id }) => {
         const m = await gmail.users.messages.get({
@@ -41,10 +48,9 @@ export default async function handler(req, res) {
       candidates = metas
         .filter(m => hasListHeaders(m.headers))
         .filter(m => !since || new Date(getHeader(m.headers, 'date')) > new Date(since))
-        .slice(0, Number(max))
         .map(m => ({ id: m.id }));
+      if (firstScan) candidates = candidates.slice(0, Number(max));
     }
-    if (!candidates.length) return res.json([]);
 
     // Pass 2: full fetch for the survivors so we can extract the body.
     const newsletters = await Promise.all(candidates.map(async ({ id }) => {
@@ -62,7 +68,7 @@ export default async function handler(req, res) {
         bodyText: decodeBody(payload),
       };
     }));
-    res.json(newsletters.filter(Boolean));
+    res.json({ newsletters: newsletters.filter(Boolean), nextPageToken });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

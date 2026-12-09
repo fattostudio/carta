@@ -74,12 +74,14 @@ export const NEWSLETTER_HEADERS = ['From', 'Subject', 'Date', 'List-Id', 'List-U
 // is deliberately excluded — it's mostly 1:1 mail and drags in false positives.
 const NEWSLETTER_CATEGORIES = ['updates', 'promotions', 'forums'];
 
-// Turn an ISO string / epoch / Date into Gmail's after: date form (YYYY/M/D).
+// Turn an ISO string / epoch / Date into Gmail's after: epoch-seconds form.
+// Not YYYY/M/D: the server formats dates in UTC but Gmail reads them in Pacific
+// time, so an evening `since` would skip the rest of that evening's mail.
 export function formatAfter(since) {
   if (!since) return '';
   const d = new Date(since);
   if (isNaN(d)) return '';
-  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+  return String(Math.floor(d.getTime() / 1000));
 }
 
 // Build the Gmail search query for a newsletter scan. Precedence:
@@ -95,8 +97,7 @@ export function buildNewsletterQuery({ after, allowlist, label } = {}) {
   } else {
     clauses.push(`(${NEWSLETTER_CATEGORIES.map(c => `category:${c}`).join(' OR ')})`);
   }
-  const afterStr = typeof after === 'string' && after.includes('/') ? after : formatAfter(after);
-  if (afterStr) clauses.push(`after:${afterStr}`);
+  if (after) clauses.push(`after:${after}`); // already run through formatAfter
   return clauses.join(' ');
 }
 

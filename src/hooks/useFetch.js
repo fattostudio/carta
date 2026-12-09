@@ -8,8 +8,11 @@ import {
 
 // label: optional Gmail-label override. When no reviewed senders exist yet, both
 // label and allowlist are empty and the server auto-detects from the inbox.
-export async function incrementalFetch({ label } = {}) {
-  const since = getLastFetch();
+// from: optional ISO date to re-scan from, to recover missed issues. Anything
+// already in a digest is skipped.
+export async function incrementalFetch({ label, from } = {}) {
+  const lastFetch = getLastFetch();
+  const since = from || lastFetch;
   const allowlist = getEnabledSourceEmails();
   const newsletters = await fetchSince({ since, label, allowlist });
 
@@ -19,7 +22,7 @@ export async function incrementalFetch({ label } = {}) {
   // missed. Runs before the early returns — new mail may be *entirely* from
   // unknown senders. Best-effort: never let it block a fetch.
   let newSenders = 0;
-  if (allowlist.length && !label) {
+  if (allowlist.length && !label && !from) {
     try {
       newSenders = mergePendingSources(await detectSenders({ since })).length;
     } catch { /* ignore — detection is a nicety, not the job */ }
@@ -71,7 +74,8 @@ export async function incrementalFetch({ label } = {}) {
   const latest = filtered.reduce((max, nl) =>
     new Date(nl.date) > new Date(max.date) ? nl : max
   );
-  saveLastFetch(latest.date);
+  // A re-scan must never move the marker backwards.
+  if (!lastFetch || new Date(latest.date) > new Date(lastFetch)) saveLastFetch(latest.date);
 
   return { added: totalAdded, weekKey: getWeekKey(), newSenders };
 }
