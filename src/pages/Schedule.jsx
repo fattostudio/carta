@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { PageShell, Section, Row, ToggleRow, Btn, Select, FieldLabel } from '../components/ui';
+import { PageShell, Section, Row, ToggleRow, Btn, Input, Select, FieldLabel } from '../components/ui';
 import { getLastFetch, getDigests, getWeekStartDay, saveWeekStartDay } from '../store';
 import { incrementalFetch } from '../hooks/useFetch';
 
@@ -12,6 +12,7 @@ export default function Schedule() {
   const [status, setStatus] = useState(null);
   const [error, setError] = useState(null);
   const [autoFetch, setAutoFetch] = useState(true);
+  const [fromDate, setFromDate] = useState('');
   const [weekStart, setWeekStart] = useState(getWeekStartDay);
 
   function handleWeekStart(e) {
@@ -24,15 +25,15 @@ export default function Schedule() {
   const digests = getDigests();
   const latest = digests[0];
 
-  async function handleFetch() {
+  async function handleFetch(from) {
     setFetching(true);
     setError(null);
     setStatus(null);
     try {
-      const { added } = await incrementalFetch();
+      const { added } = await incrementalFetch({ from });
       setStatus(added > 0
-        ? `${added} new newsletter${added !== 1 ? 's' : ''} added to this week's digest`
-        : 'Already up to date — no new newsletters since last fetch'
+        ? `${added} new newsletter${added !== 1 ? 's' : ''} added`
+        : from ? 'Nothing missing since that date' : 'Already up to date — no new newsletters since last fetch'
       );
       if (added > 0) navigate('/digests');
     } catch (err) {
@@ -82,7 +83,7 @@ export default function Schedule() {
 
       <Section label="Manual Fetch">
         <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--grey-mid)', letterSpacing: '0.06em', lineHeight: 1.7, marginBottom: 16 }}>
-          Fetches all newsletters received since the last fetch and adds them to the current week's digest. Each newsletter only ever appears once.
+          Fetches all newsletters received since the last fetch and files each one in the digest for the week it arrived. Each newsletter only ever appears once.
         </div>
 
         {(error || status) && (
@@ -104,7 +105,21 @@ export default function Schedule() {
               Last fetch: {formatDate(lastFetch)}
             </div>
           </div>
-          <Btn onClick={handleFetch} loading={fetching ? 'Fetching...' : undefined}>Fetch now</Btn>
+          <Btn onClick={() => handleFetch()} loading={fetching ? 'Fetching...' : undefined}>Fetch now</Btn>
+        </Row>
+
+        <Row last={!latest}>
+          <div>
+            <FieldLabel>Recover missed issues from</FieldLabel>
+            <div style={{ width: 150 }}>
+              <Input type="date" aria-label="Recover missed issues from" value={fromDate} onChange={e => setFromDate(e.target.value)} />
+            </div>
+          </div>
+          <Btn
+            disabled={!fromDate}
+            onClick={() => handleFetch(new Date(`${fromDate}T00:00:00`).toISOString())}
+            loading={fetching ? 'Fetching...' : undefined}
+          >Recover</Btn>
         </Row>
 
         {latest && (
