@@ -30,7 +30,10 @@ export default function Schedule() {
     setError(null);
     setStatus(null);
     try {
-      const { added } = await incrementalFetch({ from });
+      const { added } = await incrementalFetch({
+        from,
+        onWait: () => setStatus('Gmail’s limit reached. Waiting a minute, then carrying on. Keep this tab open.'),
+      });
       setStatus(added > 0
         ? `${added} new newsletter${added !== 1 ? 's' : ''} added`
         : from ? 'Nothing missing since that date' : 'Already up to date — no new newsletters since last fetch'

@@ -11,6 +11,8 @@ export default async function handler(req, res) {
   if (!tokens) return res.status(401).json({ error: 'Not authenticated' });
 
   const { since, label, allowlist, pageToken, max = 50 } = req.query;
+  // Ids the client already has. Sent in the body because the list can be long.
+  const skip = new Set(req.body?.skip || []);
   const allow = allowlist ? allowlist.split(',').map(s => s.trim()).filter(Boolean) : [];
 
   try {
@@ -24,7 +26,7 @@ export default async function handler(req, res) {
     // First-run category scan (no `since`, so only one page is taken): pull extra
     // candidates so there are still up to `max` after the List-header winnowing.
     const firstScan = filterByHeaders && !since;
-    const listMax = firstScan ? Math.min(Number(max) * 4, 200) : Number(max);
+    const listMax = firstScan ? Number(max) * 2 : Number(max);
 
     // Gmail lists newest first, one page at a time. nextPageToken goes back to the
     // client so it can keep going until it reaches `since`; stopping at one page
@@ -33,7 +35,9 @@ export default async function handler(req, res) {
       userId: 'me', q, maxResults: listMax, pageToken: pageToken || undefined,
     });
     const nextPageToken = searchRes.data.nextPageToken || null;
-    let candidates = searchRes.data.messages || [];
+    // A full read costs 60 of Gmail's 6,000 units per user per minute, so never
+    // re-read what the client already has.
+    let candidates = (searchRes.data.messages || []).filter(m => !skip.has(m.id));
 
     // Pass 1 (auto-detect only): cheap metadata fetch to keep just the messages
     // that carry list headers and land after `since`.
@@ -70,6 +74,8 @@ export default async function handler(req, res) {
     }));
     res.json({ newsletters: newsletters.filter(Boolean), nextPageToken });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    // 429 tells the client to wait for Gmail's per-minute quota and retry.
+    const limited = /quota exceeded|rate limit/i.test(err.message);
+    res.status(limited ? 429 : 500).json({ error: err.message });
   }
 }

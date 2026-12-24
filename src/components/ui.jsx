@@ -42,8 +42,8 @@ export function Btn({ children, primary, loading, confirm, onClick, disabled, st
     onClick(e);
   }
 
-  const isDisabled = disabled || state === 'loading' || (loading === true);
-  const isLoading = state === 'loading' || loading === true;
+  const isDisabled = disabled || state === 'loading' || Boolean(loading);
+  const isLoading = state === 'loading' || Boolean(loading);
   const isConfirmed = state === 'confirmed';
 
   const label = isLoading

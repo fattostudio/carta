@@ -40,7 +40,9 @@ export default function Digests() {
     setError(null);
     setStatus(null);
     try {
-      const { added, newSenders } = await incrementalFetch();
+      const { added, newSenders } = await incrementalFetch({
+        onWait: () => setStatus('Gmail’s limit reached. Waiting a minute, then carrying on. Keep this tab open.'),
+      });
       const d = getDigests();
       setDigests(d);
       if (d.length) setSelected(d[0].id);
