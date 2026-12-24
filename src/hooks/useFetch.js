@@ -10,11 +10,12 @@ import {
 // label and allowlist are empty and the server auto-detects from the inbox.
 // from: optional ISO date to re-scan from, to recover missed issues. Anything
 // already in a digest is skipped.
-export async function incrementalFetch({ label, from } = {}) {
+export async function incrementalFetch({ label, from, onWait } = {}) {
   const lastFetch = getLastFetch();
   const since = from || lastFetch;
   const allowlist = getEnabledSourceEmails();
-  const newsletters = await fetchSince({ since, label, allowlist });
+  const skip = getDigests().flatMap(d => d.newsletters.map(n => n.id));
+  const newsletters = await fetchSince({ since, label, allowlist, skip, onWait });
 
   // Against a reviewed allowlist the fetch above only sees known senders. Run a
   // cheap auto-detect pass (metadata only, since the last fetch) so a
@@ -69,7 +70,8 @@ export async function incrementalFetch({ label, from } = {}) {
   }
 
   digests.sort((a, b) => (b.weekKey || '').localeCompare(a.weekKey || ''));
-  saveDigests(digests);
+  // Only move the last-fetch marker once the new issues are safely stored.
+  await saveDigests(digests);
 
   const latest = filtered.reduce((max, nl) =>
     new Date(nl.date) > new Date(max.date) ? nl : max

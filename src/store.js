@@ -15,13 +15,83 @@ const KEYS = {
   digestsVersion: 'carta-digests-version',
 };
 
-export function getDigests() {
-  return JSON.parse(localStorage.getItem(KEYS.digests) || '[]');
+// ── Digest storage ───────────────────────────────────────────────────────────
+// Digests hold every issue's full text, which outgrows localStorage's ~5 MB.
+// They live in IndexedDB instead, behind an in-memory copy so reads stay
+// synchronous. initStore() must finish before the app renders.
+const DB_NAME = 'carta';
+const DB_STORE = 'kv';
+let digestCache = [];
+let dbPromise = null;
+
+function openDb() {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(DB_STORE);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  return dbPromise;
 }
 
-export function saveDigests(digests) {
-  localStorage.setItem(KEYS.digests, JSON.stringify(digests));
-  dispatch('digests');
+async function dbRequest(mode, run) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, mode);
+    const req = run(tx.objectStore(DB_STORE));
+    tx.oncomplete = () => resolve(req.result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+async function writeDigests(digests) {
+  await dbRequest('readwrite', s => s.put(digests, KEYS.digests));
+  digestCache = digests;
+}
+
+// Loads digests, moving them out of localStorage the first time. The
+// localStorage copy is removed only once the IndexedDB copy is safely written.
+export async function initStore() {
+  try {
+    const stored = await dbRequest('readonly', s => s.get(KEYS.digests));
+    const legacy = localStorage.getItem(KEYS.digests);
+    if (stored) {
+      digestCache = stored;
+    } else if (legacy) {
+      await writeDigests(JSON.parse(legacy));
+    }
+    if (legacy) localStorage.removeItem(KEYS.digests);
+    // Ask the browser not to clear Carta's storage when disk space runs low.
+    navigator.storage?.persist?.().catch(() => {});
+  } catch (err) {
+    // No IndexedDB (some private windows): fall back to localStorage.
+    console.error('Carta: IndexedDB unavailable, using localStorage', err);
+    digestCache = JSON.parse(localStorage.getItem(KEYS.digests) || '[]');
+    dbPromise = Promise.reject(err);
+    dbPromise.catch(() => {});
+  }
+  migrateDigests();
+}
+
+// A copy, so callers can change it freely before saving.
+export function getDigests() {
+  return structuredClone(digestCache);
+}
+
+// Resolves once the digests are stored; rejects if the browser refuses.
+export async function saveDigests(digests) {
+  try {
+    await writeDigests(structuredClone(digests));
+  } catch {
+    // IndexedDB unavailable: localStorage, which throws if it's full.
+    localStorage.setItem(KEYS.digests, JSON.stringify(digests));
+    digestCache = structuredClone(digests);
+  } finally {
+    dispatch('digests');
+  }
 }
 
 // ── Digest curation ──────────────────────────────────────────────────────────
@@ -40,7 +110,7 @@ export function setDigestExclusions(digestId, excludedIds) {
   const digest = digests.find(d => String(d.id) === String(digestId));
   if (!digest) return;
   digest.excludedIds = excludedIds;
-  saveDigests(digests);
+  saveDigests(digests).catch(err => console.error('Carta: could not save', err));
 }
 
 // ── Newsletter summaries ─────────────────────────────────────────────────────
@@ -203,7 +273,6 @@ export function getWeekStartDay() {
 export function saveWeekStartDay(day) {
   localStorage.setItem(KEYS.weekStart, String(day));
   rebucketDigests(); // re-file existing issues on the new boundary
-  dispatch('digests');
   dispatch('weekStart');
 }
 
@@ -267,7 +336,7 @@ export function rebucketDigests() {
   }));
 
   next.sort((a, b) => b.weekKey.localeCompare(a.weekKey));
-  localStorage.setItem(KEYS.digests, JSON.stringify(next));
+  saveDigests(next).catch(err => console.error('Carta: could not save', err));
 }
 
 // One-time: digests built before the configurable week start were keyed by ISO
@@ -275,14 +344,13 @@ export function rebucketDigests() {
 export function migrateDigests() {
   try {
     if (localStorage.getItem(KEYS.digestsVersion) === '2') return;
-    const digests = JSON.parse(localStorage.getItem(KEYS.digests) || '[]');
+    const digests = getDigests();
     if (digests.some(d => typeof d.weekKey === 'string' && d.weekKey.includes('-W'))) {
       rebucketDigests();
     }
     localStorage.setItem(KEYS.digestsVersion, '2');
   } catch { /* leave stored data untouched on any parse error */ }
 }
-migrateDigests();
 
 export function getLastFetch() {
   return localStorage.getItem('carta-last-fetch') || null;
